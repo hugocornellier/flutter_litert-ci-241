@@ -1,0 +1,318 @@
+name: Build patched TFLite CoreML xcframework (iOS)
+
+# Builds TensorFlowLiteCCoreML for iOS from TensorFlow (TF_VERSION below) with
+# two flutter_litert patches:
+#
+# 1. coreml_mean_padding.patch sets the required padding oneof for global MEAN
+#    pooling. Without it, Core ML rejects MobileNetV3/EfficientNet-style graphs
+#    and TensorFlow Lite silently restores the CPU execution plan.
+# 2. litert_coreml_npu_ios.patch adds a separate entry point for CompiledModel's
+#    Accelerator.npu. It selects MLComputeUnitsCPUAndNeuralEngine, keeps the
+#    ordinary Interpreter Core ML delegate on MLComputeUnitsAll, and exports a
+#    delegated-node diagnostic used to reject zero-op fallback.
+#
+# The result contains an arm64 device slice and a universal arm64+x86_64
+# simulator slice. A simulator validates packaging and inference but has no
+# Neural Engine; actual ANE behavior must be tested on physical hardware.
+#
+# The output is an Actions artifact: the xcframework zip with a .sha256 file
+# next to it, plus the comparison against the published coreml-ios-v1.2.0
+# xcframework. This workflow creates no release; hosting is a separate step.
+# The same zip serves both consumers: the podspec takes the xcframework from
+# ios-frameworks.zip, and Package.swift uses it as
+# TensorFlowLiteCCoreML-spm.xcframework.zip (universal simulator slice).
+# build-tflite-ios.yml calls this workflow to assemble ios-frameworks.zip.
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 360
+    env:
+      TF_VERSION: v2.21.0
+      EXPECTED_TF_VERSION: 2.21.0
+      BAZEL_VERSION: 7.7.0
+      REF_ZIP_URL: https://github.com/google-ai-edge/flutter_litert/releases/download/coreml-ios-v1.2.0/TensorFlowLiteCCoreML-spm.xcframework.zip
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Free disk space
+        run: |
+          echo "Before cleanup:"
+          df -h /
+          sudo rm -rf /usr/local/share/powershell /usr/local/.ghcup \
+            /usr/local/lib/android /usr/local/share/chromium 2>/dev/null || true
+          echo "After cleanup:"
+          df -h /
+
+      # The 2.20.0 TensorFlowLiteC and Metal xcframeworks were built with the
+      # iOS 18.2 SDK (Xcode 16.2). Use that Xcode when the image still has it,
+      # else the closest 16.x, else the image default.
+      - name: Select Xcode
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          for v in 16.2 16.3 16.4 16.1; do
+            if [ -d "/Applications/Xcode_$v.app" ]; then
+              sudo xcode-select -s "/Applications/Xcode_$v.app"
+              break
+            fi
+          done
+          xcodebuild -version
+          echo "iphoneos SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install numpy
+          brew install bazelisk
+
+      - name: Clone TensorFlow
+        run: |
+          git clone --depth 1 --branch $TF_VERSION \
+            https://github.com/tensorflow/tensorflow.git ~/tf-src
+
+      - name: Take the LLVM source archive from bazel's repository cache
+        run: bash scripts/use_tf_repo_cache.sh ~/tf-src
+
+      - name: Patch apple_support so Objective-C compiles get the Xcode env
+        run: sh scripts/patch_tf_apple_support.sh ~/tf-src
+
+      - name: Apply flutter_litert Core ML patches
+        run: |
+          cd ~/tf-src
+          git apply --verbose "$GITHUB_WORKSPACE/patches/coreml_mean_padding.patch"
+          git apply --unidiff-zero --verbose \
+            "$GITHUB_WORKSPACE/patches/litert_coreml_npu_ios.patch"
+
+          echo "=== verify the hunk landed ==="
+          grep -n -A2 "set_globalpooling(true)" \
+            tensorflow/lite/delegates/coreml/builders/pooling_layer_builder.cc \
+            | grep -E "mutable_valid|globalpooling"
+          grep -n "MLComputeUnitsCPUAndNeuralEngine" \
+            tensorflow/lite/delegates/coreml/coreml_executor.mm
+          grep -n "FlutterTfLiteCoreMlNpuDelegateCreate" \
+            tensorflow/lite/ios/allowlist_TensorFlowLiteCCoreML.txt
+
+      # Same coremltools handling as build-coreml-macos.yml: the delegate needs the
+      # Core ML protos, and their bare imports have to be rewritten for Bazel.
+      - name: Download and patch coremltools proto imports
+        run: |
+          cd /tmp
+          curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors -o coremltools.tar.gz https://github.com/apple/coremltools/archive/8.0.tar.gz
+          mkdir -p coremltools-local
+          tar xzf coremltools.tar.gz -C coremltools-local --strip-components=1
+
+          cd coremltools-local/mlmodel/format
+          for f in *.proto; do
+            sed -i '' 's|import "\([A-Za-z].*\.proto\)"|import "mlmodel/format/\1"|g' "$f"
+            sed -i '' 's|import public "\([A-Za-z].*\.proto\)"|import public "mlmodel/format/\1"|g' "$f"
+          done
+
+          touch /tmp/coremltools-local/WORKSPACE
+          {
+            echo 'load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")'
+            echo ''
+            echo 'package(default_visibility = ["//visibility:public"])'
+            echo ''
+            echo 'licenses(["notice"])'
+            echo ''
+            echo 'exports_files(["LICENSE.txt"])'
+            echo ''
+            echo 'proto_library('
+            echo '    name = "mlmodel_proto",'
+            echo '    srcs = glob(["mlmodel/format/*.proto"]),'
+            echo ')'
+            echo ''
+            echo 'cc_proto_library('
+            echo '    name = "mlmodel_cc_proto",'
+            echo '    deps = [":mlmodel_proto"],'
+            echo ')'
+          } > /tmp/coremltools-local/BUILD.bazel
+
+      - name: Configure TensorFlow
+        run: |
+          cd ~/tf-src
+          # TF_CONFIGURE_IOS=1 is required, not optional. configure_ios() symlinks
+          # BUILD.apple -> BUILD for every path in APPLE_BAZEL_FILES, which includes
+          # tensorflow/lite/ios/BUILD. Without it bazel reports
+          # "no such package 'tensorflow/lite/ios': BUILD file not found", because
+          # v2.20.0 and v2.21.0 ship only BUILD.apple there.
+          PYTHON_BIN_PATH=$(which python3) \
+          TF_NEED_CUDA=0 TF_NEED_ROCM=0 TF_NEED_TENSORRT=0 \
+          TF_CONFIGURE_IOS=1 CC_OPT_FLAGS="-march=native" \
+          python3 configure.py
+
+          echo "=== BUILD.apple symlinked? ==="
+          ls -la tensorflow/lite/ios/BUILD
+
+      - name: Build for iOS device (arm64)
+        run: |
+          cd ~/tf-src
+          USE_BAZEL_VERSION=$BAZEL_VERSION bazelisk build -c opt \
+            --config=ios \
+            --cpu=ios_arm64 \
+            --local_ram_resources=HOST_RAM*0.7 \
+            --jobs=4 \
+            --override_repository=coremltools=/tmp/coremltools-local \
+            //tensorflow/lite/ios:TensorFlowLiteCCoreML_framework
+
+          mkdir -p ~/cm-build/device
+          unzip -o bazel-bin/tensorflow/lite/ios/TensorFlowLiteCCoreML_framework.zip \
+            -d ~/cm-build/device/
+
+      - name: Clean Bazel cache before next build
+        run: |
+          cd ~/tf-src
+          USE_BAZEL_VERSION=$BAZEL_VERSION bazelisk clean
+          df -h /
+
+      - name: Build for iOS simulator (arm64)
+        run: |
+          cd ~/tf-src
+          USE_BAZEL_VERSION=$BAZEL_VERSION bazelisk build -c opt \
+            --config=ios \
+            --cpu=ios_sim_arm64 \
+            --local_ram_resources=HOST_RAM*0.7 \
+            --jobs=4 \
+            --override_repository=coremltools=/tmp/coremltools-local \
+            //tensorflow/lite/ios:TensorFlowLiteCCoreML_framework
+
+          mkdir -p ~/cm-build/sim-arm64
+          unzip -o bazel-bin/tensorflow/lite/ios/TensorFlowLiteCCoreML_framework.zip \
+            -d ~/cm-build/sim-arm64/
+
+      - name: Clean Bazel cache before x86_64 simulator build
+        run: |
+          cd ~/tf-src
+          USE_BAZEL_VERSION=$BAZEL_VERSION bazelisk clean
+          df -h /
+
+      - name: Build for iOS simulator (x86_64)
+        run: |
+          cd ~/tf-src
+          USE_BAZEL_VERSION=$BAZEL_VERSION bazelisk build -c opt \
+            --config=ios \
+            --cpu=ios_x86_64 \
+            --local_ram_resources=HOST_RAM*0.7 \
+            --jobs=4 \
+            --override_repository=coremltools=/tmp/coremltools-local \
+            //tensorflow/lite/ios:TensorFlowLiteCCoreML_framework
+
+          mkdir -p ~/cm-build/sim-x86_64
+          unzip -o bazel-bin/tensorflow/lite/ios/TensorFlowLiteCCoreML_framework.zip \
+            -d ~/cm-build/sim-x86_64/
+
+      - name: Create universal simulator framework and bundle plists
+        run: |
+          mkdir -p ~/cm-build/sim-universal
+          cp -R ~/cm-build/sim-arm64/TensorFlowLiteCCoreML.framework \
+            ~/cm-build/sim-universal/
+          lipo -create \
+            ~/cm-build/sim-arm64/TensorFlowLiteCCoreML.framework/TensorFlowLiteCCoreML \
+            ~/cm-build/sim-x86_64/TensorFlowLiteCCoreML.framework/TensorFlowLiteCCoreML \
+            -output \
+            ~/cm-build/sim-universal/TensorFlowLiteCCoreML.framework/TensorFlowLiteCCoreML
+
+          for slice in device sim-universal; do
+            framework=~/cm-build/$slice/TensorFlowLiteCCoreML.framework
+            platform=iPhoneOS
+            if [[ "$slice" == "sim-universal" ]]; then
+              platform=iPhoneSimulator
+            fi
+
+            plutil -create xml1 "$framework/Info.plist"
+            plutil -insert CFBundleDevelopmentRegion -string en "$framework/Info.plist"
+            plutil -insert CFBundleExecutable -string TensorFlowLiteCCoreML "$framework/Info.plist"
+            plutil -insert CFBundleIdentifier -string org.tensorflow.TensorFlowLiteCCoreML "$framework/Info.plist"
+            plutil -insert CFBundleInfoDictionaryVersion -string 6.0 "$framework/Info.plist"
+            plutil -insert CFBundleName -string TensorFlowLiteCCoreML "$framework/Info.plist"
+            plutil -insert CFBundlePackageType -string FMWK "$framework/Info.plist"
+            plutil -insert CFBundleShortVersionString -string "$EXPECTED_TF_VERSION" "$framework/Info.plist"
+            plutil -insert CFBundleSupportedPlatforms -json "[\"$platform\"]" "$framework/Info.plist"
+            plutil -insert CFBundleVersion -string "$EXPECTED_TF_VERSION" "$framework/Info.plist"
+            plutil -insert MinimumOSVersion -string 13.0 "$framework/Info.plist"
+          done
+
+      - name: Verify architectures and NPU symbols
+        run: |
+          echo "=== device architectures ==="
+          lipo -archs \
+            ~/cm-build/device/TensorFlowLiteCCoreML.framework/TensorFlowLiteCCoreML
+          echo "=== simulator architectures ==="
+          lipo -archs \
+            ~/cm-build/sim-universal/TensorFlowLiteCCoreML.framework/TensorFlowLiteCCoreML
+
+          for slice in device sim-universal; do
+            echo "=== $slice ==="
+            nm -gU ~/cm-build/$slice/TensorFlowLiteCCoreML.framework/TensorFlowLiteCCoreML \
+              | grep -E \
+                "_FlutterTfLiteCoreMlNpuDelegateCreate|_FlutterTfLiteCoreMlNpuGetLastDelegatedNodeCount|_TfLiteCoreMlDelegateCreate|_TfLiteCoreMlDelegateDelete"
+          done
+
+      - name: Create xcframework
+        run: |
+          xcodebuild -create-xcframework \
+            -framework ~/cm-build/device/TensorFlowLiteCCoreML.framework \
+            -framework ~/cm-build/sim-universal/TensorFlowLiteCCoreML.framework \
+            -output ~/cm-build/TensorFlowLiteCCoreML.xcframework
+
+          plutil -p ~/cm-build/TensorFlowLiteCCoreML.xcframework/Info.plist
+
+      # A failed comparison still uploads the artifact (for inspection) and then
+      # fails the job in the last step.
+      - name: Compare with the published coreml-ios-v1.2.0 xcframework
+        id: compare
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p ~/cm-ref ~/cm-out
+          curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors -o ~/cm-ref/ref.zip "$REF_ZIP_URL"
+          unzip -q ~/cm-ref/ref.zip -d ~/cm-ref
+          bash scripts/compare_ios_tflite_frameworks.sh \
+            ~/cm-build/TensorFlowLiteCCoreML.xcframework \
+            ~/cm-ref/TensorFlowLiteCCoreML.xcframework \
+            "$EXPECTED_TF_VERSION" ~/cm-out/compare 2>&1 | tee ~/cm-out/compare-coreml.txt
+          { echo '```'; cat ~/cm-out/compare-coreml.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package xcframework
+        run: |
+          cd ~/cm-build
+          zip -qry ~/cm-out/TensorFlowLiteCCoreML-ios.xcframework.zip TensorFlowLiteCCoreML.xcframework
+          cd ~/cm-out
+          shasum -a 256 TensorFlowLiteCCoreML-ios.xcframework.zip > TensorFlowLiteCCoreML-ios.xcframework.zip.sha256
+          {
+            echo "tf_ref: $TF_VERSION"
+            echo "tf_commit: $(git -C ~/tf-src rev-parse HEAD)"
+            echo "patches: coreml_mean_padding.patch litert_coreml_npu_ios.patch"
+            echo "bazel: $BAZEL_VERSION"
+            echo "runner: macOS $(sw_vers -productVersion), $(xcodebuild -version | head -1), iphoneos SDK $(xcrun --sdk iphoneos --show-sdk-version)"
+          } > build-info-coreml.txt
+          cat build-info-coreml.txt TensorFlowLiteCCoreML-ios.xcframework.zip.sha256
+          stat -f "size %z" TensorFlowLiteCCoreML-ios.xcframework.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: TensorFlowLiteCCoreML-ios-xcframework
+          path: ~/cm-out/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Fail if the comparison failed
+        if: steps.compare.outcome == 'failure'
+        run: |
+          echo "compare_ios_tflite_frameworks.sh reported FAIL; see compare-coreml.txt"
+          exit 1

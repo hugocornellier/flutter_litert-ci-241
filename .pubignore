@@ -1,0 +1,78 @@
+# Exclude large iOS xcframeworks from pub package (~206 MB total).
+# They are downloaded automatically during the first build via the podspec script phase.
+# macOS dylibs (~13 MB) are small enough to bundle and are needed for `flutter test`.
+ios/TensorFlowLiteC.xcframework/
+ios/TensorFlowLiteCCoreML.xcframework/
+ios/TensorFlowLiteCMetal.xcframework/
+ios/LiteRt.xcframework/
+ios/LiteRtMetalAccelerator.xcframework/
+
+# flutter_litert_flex is a separate package (3.3 GB of .o files + xcframeworks)
+flutter_litert_flex/
+litert_flex/
+
+# Build artifacts
+build/
+
+# flex integration-test host: local-only, not a consumer-facing example
+example/flex_test_host/
+
+# Play services integration-test host: CI-only, not a consumer-facing example
+example/play_services_test_host/
+
+# web integration-test host: CI-only, not a consumer-facing example
+example_web/
+
+# Example binary assets (model + sample images): consumers never use these;
+# only example-source cloners need them, and they get them from GitHub.
+example/assets/
+
+# README/doc media: pub.dev and GitHub render these directly from the repo
+# (relative README paths resolve against the repository), so they don't need
+# to ship in the package archive. Keeps `pub get` lean; not used at runtime.
+assets/litert-banner.png
+assets/pose-then-face-demo.webp
+assets/hand-detection-demo.webp
+# Orphaned older demo, no longer referenced by the README. Kept out of the
+# archive until the tracked file is removed from the repo.
+assets/pose-detection-demo.webp
+
+# Local benchmark harness entrypoint under example/lib (the example/lib dir
+# itself is kept for the pub.dev Example tab; the integration-test harnesses
+# are covered by the example exclusions below).
+example/lib/ios_sweep_main.dart
+
+# Package tests, incl. the benchmark harness and test model assets: not
+# needed by consumers of the published archive.
+test/
+
+# Local planning/generated documentation that is not part of the package API.
+doc/MODEL_STORE_PLAN.md
+doc/LITERT_2_2_0_UPGRADE_PLAN.md
+doc/RUNTIME_LOGGING_PLAN.md
+doc/api/
+
+# Old example subdirectories (leftover from tflite_flutter)
+example/live_object_detection_ssd_mobilenet/
+example/reinforcement_learning/
+example/text_classification/
+
+# Example app: keep example/lib and example/pubspec.yaml (pub.dev Example tab
+# and pana); exclude runner scaffolding and tests, which only matter when
+# cloning from GitHub.
+example/android/
+example/ios/
+example/macos/
+example/windows/
+example/linux/
+example/web/
+example/integration_test/
+example/test_driver/
+example/test/
+
+# Dev/CI files
+.github/
+.claude/
+melos.yaml
+scripts/
+ffigen_tensorflow_lite.yaml
