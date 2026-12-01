@@ -576,9 +576,9 @@ Requirements:
 
 - Android API 31 or newer and `arm64-v8a`;
 - a vendor/SoC supported by the selected LiteRT runtime;
-- the Qualcomm runtime libraries matching the bundled LiteRT version (2.3.2):
+- the Qualcomm runtime libraries matching the bundled LiteRT version (2.4.1):
   `libLiteRtCompilerPlugin_Qualcomm.so` and `libLiteRtDispatch_Qualcomm.so`
-  from the `com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.3.2` AAR,
+  from the `com.google.ai.edge.litert:litert-npu-runtime-qualcomm:2.4.1` AAR,
   plus the seven QAIRT 2.50.0.260828 libraries for the device's HTP
   generation;
 - `packaging { jniLibs { useLegacyPackaging = true } }` in the app module,
@@ -1927,18 +1927,18 @@ flutter_litert bundles one native runtime per API on most platforms. The classic
 
 | Platform | Interpreter runtime | CompiledModel runtime |
 |----------|---------------------|-----------------------|
-| Android | LiteRT 2.3.2 (CPU / XNNPACK) | LiteRT 2.3.2, the same library (CPU / OpenCL/GL GPU / app-provided NPU) |
+| Android | LiteRT 2.4.1 (CPU / XNNPACK) | LiteRT 2.4.1, the same library (CPU / OpenCL/GL GPU / app-provided NPU) |
 | iOS | TensorFlow Lite 2.21.0 | LiteRT 2.3.2 (CPU / Metal GPU / Core ML NPU) |
-| macOS | TensorFlow Lite 2.21.0 | LiteRT 2.3.0 (CPU / Metal GPU / Core ML NPU) |
-| Windows | TensorFlow Lite 2.21.0 | LiteRT Next 2.3.0 |
-| Linux | TensorFlow Lite 2.21.0 | LiteRT Next 2.3.0 |
+| macOS | TensorFlow Lite 2.21.0 | LiteRT 2.4.1 (CPU / Metal GPU / Core ML NPU) |
+| Windows | TensorFlow Lite 2.21.0 | LiteRT Next 2.4.1 |
+| Linux | TensorFlow Lite 2.21.0 | LiteRT Next 2.4.1 |
 | Web | LiteRT.js 2.6.0 / TFLite.js (WASM) | LiteRT.js 2.6.0 (WASM / WebGPU) |
 
 Bundling:
-- Android: the runtime comes from Google's official Maven AARs (`com.google.ai.edge.litert`), extracted automatically by Gradle. The plugin takes `libLiteRt.so` for `arm64-v8a`, `armeabi-v7a`, and `x86_64` from the `litert` 2.3.2 AAR, and `libLiteRtClGlAccelerator.so` by default for `arm64-v8a` and `x86_64` from the `litert-gpu` 2.3.2 AAR. The `Interpreter` and `CompiledModel` both load that one `libLiteRt.so`. 32-bit `x86` is not packaged, and `minSdk` is 24. The AARs' Java classes are not added to the app. SoC-specific NPU runtimes remain app-provided.
+- Android: the runtime comes from Google's official Maven AARs (`com.google.ai.edge.litert`), extracted automatically by Gradle. The plugin takes `libLiteRt.so` for `arm64-v8a`, `armeabi-v7a`, and `x86_64` from the `litert` 2.4.1 AAR, and `libLiteRtClGlAccelerator.so` by default for `arm64-v8a` and `x86_64` from the `litert-gpu` 2.4.1 AAR. The `Interpreter` and `CompiledModel` both load that one `libLiteRt.so`. 32-bit `x86` is not packaged, and `minSdk` is 24. The AARs' Java classes are not added to the app. SoC-specific NPU runtimes remain app-provided.
 - iOS: the Interpreter ships as TensorFlowLiteC xcframeworks (SPM remote binary targets, or vendored via CocoaPods); CompiledModel ships as the `LiteRt` and `LiteRtMetalAccelerator` xcframeworks (release `litert-ios-v2.0.0`, the same files for SPM and CocoaPods): the runtime is built from the LiteRT v2.3.2 source tag with LiteRT's runtime-only export list, and the Metal accelerator is Google's v2.3.0 release build. Both are built for iOS 15.0, which is the plugin's minimum.
-- macOS: the Interpreter is the prebuilt TensorFlow Lite C library; CompiledModel is the `libLiteRt` and `libLiteRtMetalAccelerator` pair from the official `ai-edge-litert` 2.3.0 wheel (LiteRT 2.3.2 ships no new macOS binaries), plus a Core ML NPU delegate built from the LiteRT v2.3.2 source; all bundled via CocoaPods or SPM.
-- Windows, Linux: the Interpreter is the prebuilt TensorFlow Lite C library bundled via CMake; CompiledModel is the `libLiteRt` library from the official `ai-edge-litert` 2.3.0 wheel, bundled via CMake. Both are x86_64 only. See [Linux and Windows build options](#linux-and-windows-build-options) for Linux arm64 and for leaving the CompiledModel runtime out of the bundle.
+- macOS: the Interpreter is the prebuilt TensorFlow Lite C library; CompiledModel is the `libLiteRt` and `libLiteRtMetalAccelerator` pair from the official `ai-edge-litert` 2.4.1 wheel, plus a Core ML NPU delegate built from the LiteRT v2.3.2 source; all bundled via CocoaPods or SPM.
+- Windows, Linux: the Interpreter is the prebuilt TensorFlow Lite C library bundled via CMake; CompiledModel is the `libLiteRt` library from the official `ai-edge-litert` 2.4.1 wheel, bundled via CMake. Both are x86_64 only. See [Linux and Windows build options](#linux-and-windows-build-options) for Linux arm64 and for leaving the CompiledModel runtime out of the bundle.
 - Windows runtime DLLs: since 4.1.0 the Interpreter library (`libtensorflowlite_c-win.dll`) is built with the static C runtime (`/MT`). It imports only `KERNEL32.dll` and needs no Visual C++ redistributable. Google's `libLiteRt.dll` imports `vcruntime140_threads.dll`, which many machines do not have, so the plugin bundles that file next to it. It is Microsoft's unmodified redistributable file from the Visual C++ 2022 redistributable (`Microsoft.VC143.CRT`, version 14.44.35211.0). Without it, `CompiledModel` fails to load on those machines with error 126. `tflite_custom_ops.dll` still uses the dynamic C runtime.
 - Web: the Interpreter runs on LiteRT.js (`@litertjs/core@2.6.0`, auto-loaded by `LiteRtInterpreter`) or TFLite.js (`tflite-js@v0.0.1-alpha.10`, loaded via `initializeWeb()`). CompiledModel runs on that same auto-loaded LiteRT.js runtime through its async API; see [CompiledModel on the web](#compiledmodel-on-the-web).
 
@@ -1965,7 +1965,7 @@ With `OFF` the plugin skips an 18.9 MB download and 27 MB of bundle on Linux, an
 
 ### Open-source notices for the Android runtime
 
-Google's `litert` and `litert-gpu` 2.3.2 AARs carry a `LICENSE` (Apache 2.0) and a `THIRD_PARTY_NOTICE.txt` for the code compiled into `libLiteRt.so` and `libLiteRtClGlAccelerator.so`. Several of those licences (BSD-style ones among them) require the copyright notice to be reproduced with binary redistributions. The plugin extracts only the `.so` files, so it ships both notice files unchanged in [`android/licenses/litert-2.3.2/`](android/licenses/litert-2.3.2/) (the two AARs carry identical copies). An Android app that bundles the plugin's runtime (the default build, or `flutterLitert.runtime=auto`) should include them in its open-source notices. Neither Flutter's `showLicensePage` nor the Android build adds them for you. With `flutterLitert.runtime=playServices` the APK contains no LiteRT runtime from the plugin. An app that packages a Qualcomm NPU runtime should also include the notices from the `litert-npu-runtime-qualcomm` AAR, whose `THIRD_PARTY_NOTICE.txt` differs from these, and from QAIRT.
+Google's `litert` and `litert-gpu` 2.4.1 AARs carry a `LICENSE` (Apache 2.0) and a `THIRD_PARTY_NOTICE.txt` for the code compiled into `libLiteRt.so` and `libLiteRtClGlAccelerator.so`. Several of those licences (BSD-style ones among them) require the copyright notice to be reproduced with binary redistributions. The plugin extracts only the `.so` files, so it ships both notice files unchanged in [`android/licenses/litert-2.4.1/`](android/licenses/litert-2.4.1/) (the two AARs carry identical copies). An Android app that bundles the plugin's runtime (the default build, or `flutterLitert.runtime=auto`) should include them in its open-source notices. Neither Flutter's `showLicensePage` nor the Android build adds them for you. With `flutterLitert.runtime=playServices` the APK contains no LiteRT runtime from the plugin. An app that packages a Qualcomm NPU runtime should also include the notices from the `litert-npu-runtime-qualcomm` AAR, whose `THIRD_PARTY_NOTICE.txt` differs from these, and from QAIRT.
 
 ## Web support
 
