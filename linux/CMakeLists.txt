@@ -159,21 +159,21 @@ if(FLUTTER_LITERT_TARGET_IS_X86_64)
     message(STATUS "flutter_litert: FLUTTER_LITERT_BUNDLE_DESKTOP_RUNTIME is OFF; not bundling libLiteRt.so or libLiteRtWebGpuAccelerator.so")
   endif()
 elseif(FLUTTER_LITERT_TARGET_IS_ARM64)
-  # Since LiteRT 2.4.0 the ai-edge-litert wheel ships a Linux aarch64
-  # libLiteRt.so and WebGPU accelerator, so CompiledModel runs on Linux arm64.
-  # Both are downloaded (verified by SHA-256) into lib/arm64/, keeping the
-  # published package small. There is still no aarch64 TensorFlow Lite C
+  # Since LiteRT 2.4.0 Google publishes a Linux aarch64 libLiteRt.so and
+  # WebGPU accelerator (storage.googleapis.com/litert/binaries/<version>/
+  # linux_arm64/), so CompiledModel runs on Linux arm64. Both are downloaded
+  # (verified by SHA-256) into lib/arm64/, keeping the published package small. There is still no aarch64 TensorFlow Lite C
   # library, so the Interpreter is not available on this architecture.
   if(FLUTTER_LITERT_BUNDLE_DESKTOP_RUNTIME)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/lib/arm64")
     flutter_litert_fetch_lib(
       "${CMAKE_CURRENT_SOURCE_DIR}/lib/arm64/libLiteRt.so"
-      "https://github.com/hugocornellier/flutter_litert-ci-241/releases/download/litert-desktop-gpu-v2.4.1/linux-arm64-libLiteRt.so"
-      "e4c88d4b2799b9fabeea1d80681e9d32673086e98c7d888d68fc26efcdbdc303")
+      "https://storage.googleapis.com/litert/binaries/2.4.1/linux_arm64/libLiteRt.so"
+      "4b118879f95f6abe71032d07ff30ca74563e470c286df571d6337c102632a90c")
     flutter_litert_fetch_lib(
       "${CMAKE_CURRENT_SOURCE_DIR}/lib/arm64/libLiteRtWebGpuAccelerator.so"
-      "https://github.com/hugocornellier/flutter_litert-ci-241/releases/download/litert-desktop-gpu-v2.4.1/linux-arm64-libLiteRtWebGpuAccelerator.so"
-      "43e1837068ac28a4b786c21f2b70c6e6676e8a044e24f195162c22317eb4d39a")
+      "https://storage.googleapis.com/litert/binaries/2.4.1/linux_arm64/libLiteRtWebGpuAccelerator.so"
+      "5a6de2806582a7a1b63c8a91ddbc0864e2807ed26db0e3ecef605204f3257736")
     list(APPEND flutter_litert_bundled_libraries
       "${CMAKE_CURRENT_SOURCE_DIR}/lib/arm64/libLiteRt.so"
       "${CMAKE_CURRENT_SOURCE_DIR}/lib/arm64/libLiteRtWebGpuAccelerator.so"

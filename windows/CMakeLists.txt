@@ -141,24 +141,27 @@ else()
 endif()
 
 if(FLUTTER_LITERT_TARGET_IS_ARM64)
-  # Since LiteRT 2.4.0 the ai-edge-litert win_arm64 wheel ships libLiteRt.dll
-  # and the WebGPU accelerator for Windows on Arm, so CompiledModel runs
-  # there. Both are downloaded (verified by SHA-256) into arm64/. The
-  # TensorFlow Lite C DLL, vcruntime140_threads.dll and the DXC DLLs in this
-  # folder are x64, so none of them is bundled: the Interpreter is not
-  # available on arm64, the arm64 VC++ runtime must come from the system or
-  # the app, and Dawn falls back to the OS shader compiler (FXC).
+  # Since LiteRT 2.4.0 Google publishes libLiteRt.dll and the WebGPU
+  # accelerator for Windows on Arm (storage.googleapis.com/litert/binaries/
+  # <version>/windows_arm64/), so CompiledModel runs there. Both are
+  # downloaded (verified by SHA-256) into arm64/. These builds link the C
+  # runtime and Dawn statically; the smaller accelerator in the win_arm64
+  # Python wheel does not (it delay-loads webgpu_dawn.dll, which the wheel
+  # lacks, and the process dies on the first GPU use). The TensorFlow Lite C
+  # DLL, vcruntime140_threads.dll and the DXC DLLs in this folder are x64, so
+  # none of them is bundled: the Interpreter is not available on arm64 and
+  # Dawn uses the OS shader compiler (FXC).
   set(flutter_litert_bundled_libraries
     "$<TARGET_FILE:tflite_custom_ops>"
   )
   if(FLUTTER_LITERT_BUNDLE_DESKTOP_RUNTIME)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/arm64")
     flutter_litert_fetch_lib("${CMAKE_CURRENT_SOURCE_DIR}/arm64/libLiteRt.dll"
-      "${FLUTTER_LITERT_GPU_LIBS_URL}/windows-arm64-libLiteRt.dll"
-      "75549e406b67905b0f6150d95284b5d73ee5696ccf4fe5ba38394e6f7cc3ab1b")
+      "https://storage.googleapis.com/litert/binaries/2.4.1/windows_arm64/libLiteRt.dll"
+      "11fe1e2783f2dc88083b11997e7d7efdbed80aa3b8bace2a1f02e15305544cc0")
     flutter_litert_fetch_lib("${CMAKE_CURRENT_SOURCE_DIR}/arm64/libLiteRtWebGpuAccelerator.dll"
-      "${FLUTTER_LITERT_GPU_LIBS_URL}/windows-arm64-libLiteRtWebGpuAccelerator.dll"
-      "11612fc51b8da92af8794ba476fbfccec97e04c551564f1896c8fbefe99c83e1")
+      "https://storage.googleapis.com/litert/binaries/2.4.1/windows_arm64/libLiteRtWebGpuAccelerator.dll"
+      "0fa58299db6f7ebd0824bcd14d36ca5b2d749e0b336a25bf9a3db7c86f1be7bc")
     list(APPEND flutter_litert_bundled_libraries
       "${CMAKE_CURRENT_SOURCE_DIR}/arm64/libLiteRt.dll"
       "${CMAKE_CURRENT_SOURCE_DIR}/arm64/libLiteRtWebGpuAccelerator.dll"
