@@ -130,6 +130,41 @@ function(flutter_litert_fetch_lib path url sha)
   message(FATAL_ERROR "flutter_litert: could not download ${url}")
 endfunction()
 
+# The Flutter tool passes the target as FLUTTER_TARGET_PLATFORM (windows-x64,
+# windows-arm64) and builds an arm64 target with the Visual Studio generator
+# platform ARM64.
+if(FLUTTER_TARGET_PLATFORM STREQUAL "windows-arm64" OR
+   CMAKE_GENERATOR_PLATFORM MATCHES "^(ARM64|arm64)$")
+  set(FLUTTER_LITERT_TARGET_IS_ARM64 TRUE)
+else()
+  set(FLUTTER_LITERT_TARGET_IS_ARM64 FALSE)
+endif()
+
+if(FLUTTER_LITERT_TARGET_IS_ARM64)
+  # Since LiteRT 2.4.0 the ai-edge-litert win_arm64 wheel ships libLiteRt.dll
+  # and the WebGPU accelerator for Windows on Arm, so CompiledModel runs
+  # there. Both are downloaded (verified by SHA-256) into arm64/. The
+  # TensorFlow Lite C DLL, vcruntime140_threads.dll and the DXC DLLs in this
+  # folder are x64, so none of them is bundled: the Interpreter is not
+  # available on arm64, the arm64 VC++ runtime must come from the system or
+  # the app, and Dawn falls back to the OS shader compiler (FXC).
+  set(flutter_litert_bundled_libraries
+    "$<TARGET_FILE:tflite_custom_ops>"
+  )
+  if(FLUTTER_LITERT_BUNDLE_DESKTOP_RUNTIME)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/arm64")
+    flutter_litert_fetch_lib("${CMAKE_CURRENT_SOURCE_DIR}/arm64/libLiteRt.dll"
+      "${FLUTTER_LITERT_GPU_LIBS_URL}/windows-arm64-libLiteRt.dll"
+      "75549e406b67905b0f6150d95284b5d73ee5696ccf4fe5ba38394e6f7cc3ab1b")
+    flutter_litert_fetch_lib("${CMAKE_CURRENT_SOURCE_DIR}/arm64/libLiteRtWebGpuAccelerator.dll"
+      "${FLUTTER_LITERT_GPU_LIBS_URL}/windows-arm64-libLiteRtWebGpuAccelerator.dll"
+      "11612fc51b8da92af8794ba476fbfccec97e04c551564f1896c8fbefe99c83e1")
+    list(APPEND flutter_litert_bundled_libraries
+      "${CMAKE_CURRENT_SOURCE_DIR}/arm64/libLiteRt.dll"
+      "${CMAKE_CURRENT_SOURCE_DIR}/arm64/libLiteRtWebGpuAccelerator.dll"
+    )
+  endif()
+else()
 set(flutter_litert_bundled_libraries
   "${FLUTTER_LITERT_TFLITE_DLL}"
   "${FLUTTER_LITERT_VCRUNTIME_THREADS_DLL}"
@@ -155,6 +190,7 @@ if(FLUTTER_LITERT_BUNDLE_DESKTOP_RUNTIME)
 else()
   message(STATUS "flutter_litert: FLUTTER_LITERT_BUNDLE_DESKTOP_RUNTIME is OFF; not bundling libLiteRt.dll, libLiteRtWebGpuAccelerator.dll, dxcompiler.dll or dxil.dll")
 endif()
+endif()  # FLUTTER_LITERT_TARGET_IS_ARM64
 
 # Flutter's generated_plugins.cmake references plugins by their directory name
 # (flutter_litert), not by PROJECT_NAME (flutter_tflite). Set both to ensure

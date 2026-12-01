@@ -1,0 +1,118 @@
+name: desktop-arm64
+# CompiledModel on Linux arm64 and Windows on Arm, which LiteRT ships
+# prebuilts for since 2.4.0. The Interpreter has no arm64 desktop library, so
+# only the CompiledModel integration test runs. It runs in a minimal host app
+# (flutter create + flutter_litert from this checkout), because the example
+# app also depends on opencv_dart.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      # Sandbox only (hugocornellier/flutter_litert-ci-241): not for upstream.
+      - 'ci/litert241-arm64*'
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.50.0'
+
+jobs:
+  compiled-model:
+    name: CompiledModel / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04-arm, device: linux}
+          - {os: windows-11-arm, device: windows}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Flutter publishes no Linux arm64 SDK archive, and its Windows archive
+      # holds an x64 Dart SDK, which makes x64 the default build target. The
+      # same tag cloned from flutter/flutter downloads the arm64 Dart SDK and
+      # engine on first use. google/flutter-mediapipe sets Flutter up on these
+      # runners the same way (.github/actions/setup).
+      - name: Set up Flutter (Linux arm64)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/flutter"
+          for attempt in 1 2 3; do
+            git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" \
+              https://github.com/flutter/flutter.git "$root" && break
+            rm -rf "$root"
+            [ "$attempt" = 3 ] && exit 1
+            sleep $((attempt * 15))
+          done
+          echo "$root/bin" >> "$GITHUB_PATH"
+          "$root/bin/flutter" config --no-analytics > /dev/null
+          for attempt in 1 2 3; do
+            "$root/bin/flutter" precache --linux && break
+            [ "$attempt" = 3 ] && exit 1
+            sleep $((attempt * 15))
+          done
+          "$root/bin/flutter" --version
+
+      - name: Set up Flutter (Windows arm64)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'flutter'
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            git clone --quiet --depth 1 --branch $env:FLUTTER_VERSION `
+              https://github.com/flutter/flutter.git $root
+            if ($LASTEXITCODE -eq 0) { break }
+            if (Test-Path $root) { Remove-Item -Recurse -Force $root }
+            if ($attempt -eq 3) { exit 1 }
+            Start-Sleep -Seconds ($attempt * 15)
+          }
+          (Join-Path $root 'bin') | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & (Join-Path $root 'bin\flutter.bat') config --no-analytics | Out-Null
+          & (Join-Path $root 'bin\flutter.bat') --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $root 'bin\cache\dart-sdk\bin\dart.exe') --version
+
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/apt-install
+        with:
+          packages: clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev xvfb
+
+      - name: Create the host app
+        shell: bash
+        run: |
+          set -euo pipefail
+          host="$RUNNER_TEMP/arm64_host"
+          flutter create --platforms=${{ matrix.device }} --project-name arm64_host "$host"
+          cd "$host"
+          flutter pub add flutter_litert --path "$GITHUB_WORKSPACE"
+          flutter pub add 'dev:integration_test:{"sdk":"flutter"}'
+          mkdir -p assets integration_test
+          cp "$GITHUB_WORKSPACE/example/assets/simple_model.tflite" \
+             "$GITHUB_WORKSPACE/example/assets/selfie_multiclass.tflite" assets/
+          cp "$GITHUB_WORKSPACE/example/integration_test/compiled_model_test.dart" integration_test/
+          sed -i 's|^  uses-material-design: true$|  uses-material-design: true\n  assets:\n    - assets/|' pubspec.yaml
+          grep -n -A3 "uses-material-design" pubspec.yaml
+          flutter pub get
+
+      - name: Run CompiledModel integration tests (Linux arm64)
+        if: runner.os == 'Linux'
+        working-directory: ${{ runner.temp }}/arm64_host
+        run: |
+          xvfb-run -a flutter test integration_test/compiled_model_test.dart -d linux --timeout 600s --reporter expanded
+          find build/linux -path '*bundle/lib/*' -name '*.so' -exec file {} \;
+
+      - name: Run CompiledModel integration tests (Windows arm64)
+        if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}/arm64_host
+        shell: bash
+        run: |
+          flutter test integration_test/compiled_model_test.dart -d windows --timeout 600s --reporter expanded
+          find build/windows -name '*.dll' -path '*Release*' -o -name '*.dll' -path '*Debug*' | head -20
